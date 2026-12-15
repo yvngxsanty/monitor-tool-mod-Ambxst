@@ -1,0 +1,1043 @@
+================================================================================
+   SELECTOR DE PANTALLAS HDMI (display-menu)
+   documentación técnica y de uso  ·  v6
+   Fecha: 2026-09-12  ·  Sistema: Manjaro (Dell Inspiron 15 3530) / Hyprland / Wayland
+   Cambios v4 (esta sesión):
+     - CAPA 5 (NUEVA): inhibidor de IDLE del compositor (Quickshell IdleInhibitor)
+       para el modo "solo externo". Es el arreglo COMPROBADO del fallo real que
+       quedaba: aunque logind ya no suspendía por la tapa, la TV se apagaba,
+       la sesión se bloqueaba y el equipo se suspendía igualmente porque ambxst
+       tiene sus propios listeners de idle que disparan a los 150s/300s/330s/1800s.
+       Verificado en vivo el 2026-09-12 (prueba cross-instance; se incluye la
+       evidencia en la CAPA 5).
+     - Sección 13 (NUEVA): fallo conocido "área de ventanas en negro" al entrar
+       a "solo externo". Causa trazada a nivel de código pero SIN verificar en
+       este equipo (hace falta el sustituto/HMDI): NO está marcado como solución
+       comprobada; se documenta el análisis y el workaround.
+Cambios v5 (esta sesión, con el HDMI y la TV delante):
+      - CAPA 6 (NUEVA, COMPROBADA): reinicio automático de la instancia de
+        display-menu tras cada cambio de layout. Es el FIX del fallo "F8 no
+        abre el menú" que ocurría SOLO en "solo externo" y tras volver de él.
+        Causa: el menú es un xdg-popup anclado a la superficie del monitor; una
+        instancia longeva guarda pantallas obsoletas tras una cambio de
+        topología y el popup deja de mapear (confirmado: instancia recién
+        lanzada -> menú visible; análisis de píxeles -> menú dibujado).
+      - El flujo con la tapa cerrada deja de ser el objetivo principal (decisión
+        del usuario: "olvidémonos de la solución de cerrar la laptop"). Las
+        capas de tapa/logind se mantienen instaladas pero son opcionales.
+    Cambios v6 (mismo día, TV conectada: causa raíz REAL encontrada):
+      - LA CAUSA REAL del "fondo negro / Hyprland empty" en "solo externo" es
+        más profunda de lo que decía v5: cuando queda 1 solo monitor activo,
+        Quickshell entrega a las instancias per-screen de ambxst una pantalla
+        transitoria con `name:null`; la barra, el marco y el fondo se rompen
+        ('Cannot read property ... of null' en bar/frame/dock/shell y en los
+        Binding de Wallpaper.qml). Se demostró con un microprograma que
+        `Quickshell.screens` queda correcto ["HDMI-A-1"] tras el cambio; el
+        problema es el arranque de la shell DURANTE la transición.
+      - CAPA 7 (REESCRITA, COMPROBADA): `ambxst reload` PERO solo cuando la
+        topología se ha estabilizado (espera >=3 lecturas idénticas de
+        `hyprctl monitors`, `wait_monitors_stable()` en display.sh). Arrancar
+        ambxst con la lista de pantallas estable = 0 errores y wallpaper+barra
+        en la TV (verificado 2026-09-12: instancia limpia, sin TypeErrors,
+        fondo cargado). Se aplica al entrar en "solo externo" y en "recover".
+      - Parche de defensa en ambxst (Wallpaper.qml): promoción automática del
+        sobreviviente a manager si el manager pierde su pantalla (hot-plug sin
+        pasar por display-menu). Corrección local en ~/.local/src/ambxst; si
+        actualizas ambxst hay que re-aplicarla.
+      - Sección 13 actualizada a "causa raíz confirmada y fix comprobado".
+================================================================================
+   ACTUALIZACIÓN v7 (2026-11-25): MOD REAL DE LA BARRA + LÍMITE HDMI
+================================================================================
+- El mod que se usa desde la barra es
+  ~/.local/share/ambxst/mods/packages/aron.hdmi-display/
+  (DisplaySelectorButton.qml). Antes duplicaba la lógica con "auto-right",
+  su propio inhibidor y sin watchdog: peleaba con display.sh (dos applies,
+  HDMI apagado, estados intermedios). Ahora applyMode DELEGA en
+  ~/.config/quickshell/display-menu/display.sh apply ...
+- display.sh: lock flock (evita applies simultáneos por doble clic),
+  watchdog_stop mata watchdogs huérfanos, el trap del watchdog ya no mata el
+  inhibidor de tapa, el inhibidor se recrea cada poll si murió, se usa
+  right_pos explícito (auto-right no funciona en Hyprland 0.56), el fullscreen
+  se guarda/restaura con fullscreen(1) (el 2 es toggle) y si el HDMI no
+  responde en Solo externo se vuelve a encender la eDP (nunca pantalla negra).
+- Watchdog: tapa cerrada mantiene el inhibidor; ABRIR la tapa NO cambia a
+  Extender; si se va el HDMI con tapa cerrada mantiene el inhibidor y enciende
+  la eDP; al abrir la tapa lo suelta. Si ambxst reload devuelve el layout a
+  Extender, corrige posición/estado y reinicia display-menu (qs_refresh) para
+  que el popup no quede anclado a un monitor deshabilitado.
+- ambxst: IdleInhibitor en Bar.qml activado por
+  GlobalStates.externalIdleInhibit (sincronizado por el botón), y guardas null
+  en shell/bar/dock/notch/frame para evitar
+  "Cannot read property 'name' of null" durante cambios de topología.
+- LÍMITE DURO DEL HARDWARE: el Dell Inspiron 15 3530 tiene HDMI 1.4 y Dell
+  documenta máximo 1920x1080@60 por ese puerto. Esta unidad no expone
+  conector DP/USB-C DP (/sys/class/drm solo eDP-1 y HDMI-A-1; no existe
+  /sys/class/typec). El EDID del Xiaomi pide 3440x1440@100 (543.6 MHz; HDMI
+  Forum 600 MHz), además de 3440x1440@60/50 y 2560x1440@120; hl.monitor
+  acepta el string pero el driver solo ofrece 1080p y cae a 1080p. NO es un
+  bug del mod y no se arregla con software: hace falta una fuente HDMI 2.0/2.1
+  o DisplayPort. Opciones:
+    * USB-C con DisplayPort Alt Mode solo en chasis de aluminio/GPU dedicada.
+    * Adaptador USB-C→DP/HDMI 2.0 si esa configuración lo soporta.
+    * Adaptador USB DisplayLink para 3440x1440@60 (no 100 Hz; usa CPU).
+    * Otro equipo con HDMI 2.0/DP para 100 Hz.
+  Verificación: `edid-decode /sys/class/drm/card1-HDMI-A-1/edid` y
+  `hyprctl -j monitors all` (availableModes). No inventar modos no expuestos.
+- Verificación v7: external -> eDP off + HDMI@0, inh=1, watchdog=1;
+  extend -> eDP@0 + HDMI@1920; laptop -> HDMI off; fullscreen de kitty se
+  conserva; `ambxst reload` -> el watchdog devuelve external y el menú sigue
+  en HDMI.
+================================================================================
+
+ÍNDICE
+  1. Qué es
+  2. Arquitectura y archivos
+  3. Cómo se abre el menú
+  4. Los 4 modos de pantalla
+  5. Detección automática de pantallas
+  6. EL PROBLEMA (evidencia real de los logs)
+  7. Causa raíz del fallo
+  8. LA SOLUCIÓN (3 capas + recuperación)  ← código completo
+  9. Instalación paso a paso
+  10. Cómo verificar que funciona
+  11. Solución de problemas
+  12. Notas y limitaciones
+  13. Fallo conocido: área de ventanas en negro (causa raíz confirmada y fix comprobado)
+
+
+================================================================================
+1. QUÉ ES
+================================================================================
+Un menú flotante para Hyprland que permite cambiar entre 4 modos de pantalla
+(laptop, duplicar, extender, solo externo) pulsando una tecla. Todo se aplica
+con `hyprctl` sin reiniciar nada.
+
+Está hecho con Quickshell (QML, la interfaz) y scripts bash (la lógica). El
+menú dibuja los botones, consulta el estado real de los monitores con
+`hyprctl -j monitors all` y aplica los cambios de layout con el comando
+`hl.monitor` de la API de Hyprland.
+
+El objetivo final del "modo solo externo": usar la laptop como una PC de
+escritorio con el HDMI hacia una TV, con la tapa CERRADA, sin que el equipo se
+suspenda ni se quede sin imagen.
+
+
+================================================================================
+2. ARQUITECTURA Y ARCHIVOS
+================================================================================
+  ~/.config/quickshell/display-menu/display.sh
+      Lógica principal: consultar monitores, aplicar layouts, manejar el
+      inhibidor de suspensión, arrancar/detener el watchdog, recuperación.
+
+  ~/.config/quickshell/display-menu/display-lid-watchdog.sh     (NUEVO)
+      Daemon "guardián de la tapa": vigila el estado del lid y el HDMI y
+      reacciona solo:
+        - HDMI desenchufado        -> vuelve a modo laptop (recupera la
+                                       pantalla interna: jamás te quedas
+                                       sin imagen).
+        - tapa cerrada + HDMI      -> fuerza "solo externo".
+        - tapa abierta después de  -> fuerza "extend" (recupera la eDP).
+          haber estado cerrada
+      No pisa un "solo externo" elegido a mano con la tapa ya abierta:
+      solo actúa ante cambios reales (desconectar o abrir/cerrar la tapa).
+
+  ~/.config/quickshell/display-menu/shell.qml
+      Interfaz del menú (QML de Quickshell).
+
+  ~/.config/hypr/hyprland.lua
+      Config de Hyprland: atajo F8/XF86Display para abrir el menú y
+      SUPER+ALT+R para la recuperación de emergencia.
+
+  /etc/systemd/logind.conf.d/85-display-menu-lid.conf            (NUEVO, root)
+      Configuración de systemd-logind: hace que la tapa RESPETE los
+      inhibidores y que nunca suspenda si la laptop está enchufada.
+
+Archivos en tiempo de ejecución (en $XDG_RUNTIME_DIR, p.ej. /run/user/1000):
+  display-menu-lid-inhibit.pid   -> PID del proceso systemd-inhibit activo
+  display-menu-watchdog.pid      -> PID del daemon watchdog
+  display-menu-watchdog.log      -> bitácora del watchdog (qué decidió y por qué)
+
+El toggle (abrir/cerrar el menú con la tecla) lo inicia Quickshell:
+  display.sh toggle
+que levanta la instancia `qs -d -c display-menu` si no estaba corriendo y le
+manda el comando IPC por D-Bus (IpcHandler "display").
+
+
+================================================================================
+3. CÓMO SE ABRE
+================================================================================
+El atajo está vinculado en ~/.config/hypr/hyprland.lua:
+
+  hl.bind("F8", hl.dsp.exec_cmd(displayMenu .. " toggle"))
+  hl.bind("XF86Display", ...)   # la tecla de pantalla (mitigación de Fn)
+
+En el Dell, con el Bloqueo-Fn activado/desactivado la fila F emite keysyms
+distintos, por eso el atajo está vinculado de las dos formas.
+
+Además se añadió (sección 8) el atajo de emergencia SUPER+ALT+R que ejecuta
+`display.sh recover` para reencender todas las pantallas si algo se fue a negro.
+
+
+================================================================================
+4. LOS 4 MODOS
+================================================================================
+  - Solo portátil  : enciende eDP (pantalla interna) y apaga el monitor externo.
+  - Duplicar       : enciende ambos y refleja la interna en el HDMI (mirror).
+  - Extender       : enciende ambos; el externo va a la derecha (auto-right).
+  - Solo externo   : apaga la interna y deja solo el HDMI. Es el modo
+                     "usar la laptop como PC de escritorio".
+
+Cada modo se aplica con combinaciones de:
+  hl.monitor({ output="eDP-1",   ..., disabled=false|true })
+  hl.monitor({ output="HDMI-A-1",..., disabled=false|true, mirror="eDP-1" })
+  hl.monitor({ output="HDMI-A-1", ..., position="auto-right" })
+
+El menú además permite cambiar la resolución/refresco del monitor externo
+(renglón "▨ HDMI-A-1 <resolución>") recorriendo sus modos disponibles.
+
+COMPORTAMIENTO NUEVO del modo solo externo (ver sección 8):
+  Mientras "Solo externo" está activo, el watchdog vigila y además:
+    - se activa un INHIBIDOR de logind (handle-lid-switch + sleep) para que
+      cerrar la tapa NO suspenda el equipo.
+    - al CERRAR la tapa, se asegura de que siga mostrando solo la TV.
+    - al ABRIR la tapa, recupera automáticamente la pantalla interna
+      (layout extend), de modo que NUNCA te quedas con pantalla negra.
+    - si quitas el HDMI, vuelve automáticamente a "solo portátil".
+
+
+================================================================================
+5. DETECCIÓN DE PANTALLAS
+================================================================================
+El QML parsea `hyprctl -j monitors all` y clasifica cada salida:
+  - el nombre con eDP/LVDS/panel/IDP  => pantalla interna
+  - cualquier otra                     => pantalla externa (HDMI, DP, TV...)
+Con eso detecta automáticamente el modo actual (laptop/mirror/extend/external)
+y marca la casilla correspondiente la próxima vez que se abre el menú.
+
+Nota: `hyprctl -j monitors all` incluye también los monitores APAGADOS
+(disabled=true), por eso la detección "presente" y "activa" son distintas:
+  - presente = el conector existe en la lista (aunque esté desactivado)
+  - activa   = presente y disabled != true (está mostrando imagen)
+
+
+================================================================================
+6. EL PROBLEMA  (evidencia real de los logs)
+================================================================================
+El 2026-09-12 se probó el modo "solo externo" (tapa cerrada, HDMI a la TV) y
+aunque el equipo NO se suspendió, el resultado fue: pantalla negra y, al
+desenchufar el HDMI y abrir la tapa, seguía sin aparecer nada; hubo que
+reiniciar.
+
+Evidencia (journalctl de ese día):
+
+  sep 12 18:41:04 systemd-logind[754]: Lid closed.
+  sep 12 18:41:08 systemd-logind[754]: Lid opened.     <- la tapa se abrió 4s después
+  ...  NO aparece ningún "PM: suspend entry (s2idle)"  <- el equipo NO se suspendió
+  sep 12 18:41:53 systemd[1]: Starting Generate shutdown-ramfs...   <- reboot
+
+  (se repitió el mismo patrón a las 18:53 con la siguiente boot)
+
+CONCLUSIÓN del diagnóstico:
+  1) El equipo NO se suspendía (el inhibidor anterior llegó a funcionar en
+     algunas pruebas), pero cerrar la tapa dejaba la salida de video en negro.
+  2) Al abrir, la pantalla interna NO volvía automáticamente, porque en "solo
+     externo" la eDP quedó desactivada (disabled=true) y nadie la reactivaba.
+  3) Resultado percibido: "el PC se bloquea", cuando en realidad el equipo
+     seguía vivo pero sin ninguna imagen visible (ni interna ni externa).
+
+
+================================================================================
+7. CAUSA RAÍZ DEL FALLO
+================================================================================
+Causa A) logind ignora los inhibidores para la tapa por defecto.
+  Según logind.conf(5), el valor por defecto es:
+      LidSwitchIgnoreInhibited=yes
+  y explica textualmente: "cuando systemd-logind gestiona los eventos por sí
+  mismo, la TAPA no respeta los bloques de suspensión por defecto".
+
+  Es decir: `systemd-inhibit --what=handle-lid-switch` SÍ registra un lock de
+  bajo nivel, pero la política por defecto de logind no lo tiene en cuenta para
+  la decisión de suspender al cerrar la tapa.
+
+Causa B) No existía recuperación automática.
+  En "solo externo" la eDP está `disabled=true`. Al abrir la tapa, Hyprland no
+  la reactiva por sí solo de forma fiable, y si el HDMI además se perdió
+  (TV en standby o cable fuera), el sistema quedaba vivo pero con 0 pantallas
+  encendidas = negro total. Sin nada que lo re-encienda.
+
+Causa C) Falta de robustez del inhibidor anterior.
+  El inhibidor se lanzaba con `--what=handle-lid-switch` únicamente y con
+  `nohup ... &` en primer plano de la sesión; si el proceso moría silencioso,
+  la protección desaparecía sin avisar.
+
+
+================================================================================
+8. LA SOLUCIÓN  (3 capas + recuperación manual)
+================================================================================
+Estrategia en capas para que sea imposible quedarse sin imagen o sin protección:
+  1. Configurar logind para que la tapa respete inhibidores (a nivel sistema,
+     no depende de ningún proceso de usuario).
+  2. Inhibidor robusto de suspensión mientras está activo "solo externo".
+  3. Watchdog "lid-aware" que recupera la interna al abrir y al desenchufar.
+  4. Atajo de emergencia SUPER+ALT+R (recover) si aun así algo se queda negro.
+
+-------------------------------------------------------------------------
+CAPA 1: /etc/systemd/logind.conf.d/85-display-menu-lid.conf   (requiere root)
+-------------------------------------------------------------------------
+[Login]
+LidSwitchIgnoreInhibited=no
+HandleLidSwitch=suspend
+HandleLidSwitchExternalPower=ignore
+HandleLidSwitchDocked=ignore
+
+Qué significa cada línea:
+  LidSwitchIgnoreInhibited=no
+      -> A partir de ahora la tapa SÍ respeta los inhibidores: cuando el menú
+         activa su systemd-inhibit, cerrar la tapa ya NO suspende.
+  HandleLidSwitch=suspend
+      -> Con la laptop a BATERÍA y sin elegir "solo externo", se mantiene el
+         comportamiento normal: cerrar la tapa suspende.
+  HandleLidSwitchExternalPower=ignore
+      -> Con la laptop ENCHUFADA a la corriente, cerrar la tapa no hace nada
+         (nunca suspende). Es la garantía independiente de cualquier proceso:
+         aunque el inhibidor muriera de golpe, mientras esté en el cargador la
+         tapa no apaga nada. Conviene para usarla como "PC de escritorio".
+  HandleLidSwitchDocked=ignore
+      -> Refuerzo: si logind detecta que está "acamada" (detección por
+         conector externo), tampoco suspende al cerrar.
+
+-------------------------------------------------------------------------
+CAPA 2 y 3 (código completo de los scripts, ya instalados)
+-------------------------------------------------------------------------
+
+  ~/.config/quickshell/display-menu/display.sh
+  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  #!/usr/bin/env bash
+  set -euo pipefail
+
+  DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  CONFIG="display-menu"
+  WATCHDOG="$DIR/display-lid-watchdog.sh"
+
+  LID_PID_FILE="${XDG_RUNTIME_DIR:-/tmp}/display-menu-lid-inhibit.pid"
+  WATCH_PID_FILE="${XDG_RUNTIME_DIR:-/tmp}/display-menu-watchdog.pid"
+
+  usage() {
+    echo "uso:"
+    echo "  display.sh query"
+    echo "  display.sh apply <layout> <int> <int_mode> <int_scale> <ext> <ext_mode> <ext_scale> <pos>"
+    echo "  display.sh recover"
+    echo "  display.sh watchdog start|stop"
+    echo "  display.sh toggle"
+    echo "layouts: laptop | mirror | extend | external"
+    exit 1
+  }
+
+  enable_mon() {
+    hyprctl eval "hl.monitor( { output = \"$1\", mode = \"$2\", position = \"$3\", scale = $4, mirror = \"\", disabled = false } )" >/dev/null
+  }
+
+  disable_mon() {
+    hyprctl eval "hl.monitor( { output = \"$1\", disabled = true } )" >/dev/null
+  }
+
+  mirror_mon() {
+    hyprctl eval "hl.monitor( { output = \"$1\", mode = \"$2\", position = \"0x0\", scale = $3, disabled = false, mirror = \"$4\" } )" >/dev/null
+  }
+
+  dpms_on() {
+    hyprctl dispatch dpms on >/dev/null 2>&1 || true
+  }
+
+  builtin_name() {
+    hyprctl -j monitors all 2>/dev/null \
+      | jq -r 'map(.name) | map(select(test("eDP|LVDS|panel|IDP"))) | .[0] // empty'
+  }
+
+  external_name() {
+    hyprctl -j monitors all 2>/dev/null \
+      | jq -r 'map(.name) | map(select(test("eDP|LVDS|panel|IDP") | not)) | .[0] // empty'
+  }
+
+  inhibit_start() {
+    inhibit_stop
+    nohup systemd-inhibit --what=sleep:handle-lid-switch --mode=block \
+      --who="display-menu" \
+      --why="Modo solo externo activo: no suspender al cerrar la tapa" \
+      sleep infinity >/dev/null 2>&1 &
+    disown 2>/dev/null || true
+    echo $! >"$LID_PID_FILE"
+  }
+
+  inhibit_stop() {
+    [ -f "$LID_PID_FILE" ] || return 0
+    local pid
+    pid=$(cat "$LID_PID_FILE" 2>/dev/null || true)
+    [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
+    rm -f "$LID_PID_FILE"
+  }
+
+  watchdog_start() {
+    watchdog_stop
+    [ -x "$WATCHDOG" ] || return 1
+    nohup "$WATCHDOG" >/dev/null 2>&1 &
+    disown 2>/dev/null || true
+    echo $! >"$WATCH_PID_FILE"
+  }
+
+  watchdog_stop() {
+    [ -f "$WATCH_PID_FILE" ] || return 0
+    local pid
+    pid=$(cat "$WATCH_PID_FILE" 2>/dev/null || true)
+    [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
+    rm -f "$WATCH_PID_FILE"
+  }
+
+  apply() {
+    local layout="$1" int="$2" int_mode="$3" int_scale="$4" ext="$5" ext_mode="$6" ext_scale="$7" pos="${8:-auto-right}"
+    int_mode="${int_mode:-preferred}"
+    ext_mode="${ext_mode:-preferred}"
+    int_scale="${int_scale:-1}"
+    ext_scale="${ext_scale:-1}"
+
+    case "$layout" in
+      laptop)
+        enable_mon "$int" "$int_mode" "0x0" "$int_scale"
+        [ -n "$ext" ] && disable_mon "$ext"
+        ;;
+      mirror)
+        enable_mon "$int" "$int_mode" "0x0" "$int_scale"
+        [ -n "$ext" ] && mirror_mon "$ext" "$ext_mode" "$ext_scale" "$int"
+        ;;
+      extend)
+        enable_mon "$int" "$int_mode" "0x0" "$int_scale"
+        [ -n "$ext" ] && enable_mon "$ext" "$ext_mode" "$pos" "$ext_scale"
+        ;;
+      external)
+        disable_mon "$int"
+        [ -n "$ext" ] && enable_mon "$ext" "$ext_mode" "0x0" "$ext_scale"
+        ;;
+      *) usage ;;
+    esac
+    dpms_on
+
+    case "$layout" in
+      external)
+        inhibit_start
+        watchdog_start || true
+        ;;
+      *)
+        inhibit_stop
+        watchdog_stop
+        ;;
+    esac
+    return 0
+  }
+
+  recover() {
+    watchdog_stop
+    inhibit_stop
+    local int ext
+    int="$(builtin_name)"
+    ext="$(external_name)"
+    [ -n "$int" ] && enable_mon "$int" preferred "0x0" 1
+    [ -n "$ext" ] && enable_mon "$ext" preferred "auto-right" 1 || true
+    dpms_on
+  }
+
+  toggle() {
+    qs -n -d -c "$CONFIG" >/dev/null 2>&1 || true
+    for _ in $(seq 1 30); do
+      if qs -c "$CONFIG" ipc call display ping >/dev/null 2>&1; then
+        qs -c "$CONFIG" ipc call display toggle >/dev/null 2>&1 || true
+        exit 0
+      fi
+      sleep 0.1
+    done
+    echo "display-menu: no se pudo arrancar quickshell" >&2
+    exit 1
+  }
+
+  case "${1:-}" in
+    query) hyprctl -j monitors all ;;
+    apply) shift; [ "$#" -ge 4 ] && apply "$@" || usage ;;
+    recover) recover ;;
+    watchdog)
+      shift
+      case "${1:-start}" in
+        start) watchdog_start ;;
+        stop) watchdog_stop ;;
+        *) usage ;;
+      esac
+      ;;
+    toggle) toggle ;;
+    *) usage ;;
+  esac
+
+  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  Diferencias clave con la versión anterior (por qué ahora SÍ funciona):
+    * Inhibidor doble: `--what=sleep:handle-lid-switch`. El de alto nivel
+      ("sleep") solo es efectivo porque la Capa 1 puso
+      LidSwitchIgnoreInhibited=no; el de bajo nivel refuerza.
+    * `disown`: el proceso de systemd-inhibit sobrevive a la terminal.
+    * Al entrar en "solo externo" se lanza el watchdog; al salir de cualquier
+      modo no-externo se detiene (dos PID files, uno por proceso).
+    * `dpms_on` tras cada cambio para que nada quede "encendido pero negro".
+    * Comandos nuevos: `recover`, `watchdog start|stop`.
+    * CAPA 5: IdleInhibitor del compositor activado vía IPC mientras el modo
+      es "solo externo" (evita los disparos de idle de ambxst). Ver CAPA 5.
+
+  ~/.config/quickshell/display-menu/display-lid-watchdog.sh
+  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  #!/usr/bin/env bash
+  # Daemon auxiliar del display-menu. No se ejecuta a mano: lo lanza
+  # `display.sh apply external` (modo "solo externo").
+  set -euo pipefail
+
+  INT="${DISPLAY_MENU_INT:-eDP-1}"
+  EXT="${DISPLAY_MENU_EXT:-HDMI-A-1}"
+  LID=/proc/acpi/button/lid/LID0
+  LOG="${XDG_RUNTIME_DIR:-/tmp}/display-menu-watchdog.log"
+  LID_PID_FILE="${XDG_RUNTIME_DIR:-/tmp}/display-menu-lid-inhibit.pid"
+  PID_FILE="${XDG_RUNTIME_DIR:-/tmp}/display-menu-watchdog.pid"
+  POLL="${DISPLAY_MENU_WATCH_POLL:-1.5}"
+  DRY="${DISPLAY_MENU_DRYRUN:-0}"
+
+  log() { printf '%s watchdog: %s\n' "$(date '+%F %T')" "$*" >>"$LOG"; }
+
+  dpms_on() { hyprctl dispatch dpms on >/dev/null 2>&1 || true; }
+
+  inhibit_stop() {
+    [ -f "$LID_PID_FILE" ] || return 0
+    local pid
+    pid=$(cat "$LID_PID_FILE" 2>/dev/null || true)
+    [ -n "${pid:-}" ] && kill "$pid" 2>/dev/null || true
+    rm -f "$LID_PID_FILE"
+  }
+
+  inhibit_start() {
+    inhibit_stop
+    nohup systemd-inhibit --what=sleep:handle-lid-switch --mode=block \
+      --who="display-menu" \
+      --why="Modo solo externo activo: no suspender al cerrar la tapa" \
+      sleep infinity >/dev/null 2>&1 &
+    disown 2>/dev/null || true
+    echo $! >"$LID_PID_FILE"
+  }
+
+  mon_present() {
+    hyprctl -j monitors all 2>/dev/null | jq -r --arg n "$1" 'any(.name == $n)' || echo false
+  }
+
+  int_active() {
+    hyprctl -j monitors all 2>/dev/null | jq -r --arg n "$INT" 'any(.name == $n and .disabled != true)' || echo false
+  }
+
+  lid_state() {
+    awk '/^state/{print $2; exit}' "$LID/state" 2>/dev/null || echo open
+  }
+
+  apply_layout() {
+    case "$1" in
+      laptop)
+        hyprctl eval "hl.monitor( { output = \"$INT\", mode = \"preferred\", position = \"0x0\", scale = 1, mirror = \"\", disabled = false } )" >/dev/null 2>&1 || true
+        hyprctl eval "hl.monitor( { output = \"$EXT\", disabled = true } )" >/dev/null 2>&1 || true
+        inhibit_stop
+        ;;
+      external)
+        hyprctl eval "hl.monitor( { output = \"$INT\", disabled = true } )" >/dev/null 2>&1 || true
+        hyprctl eval "hl.monitor( { output = \"$EXT\", mode = \"preferred\", position = \"0x0\", scale = 1, mirror = \"\", disabled = false } )" >/dev/null 2>&1 || true
+        inhibit_start
+        ;;
+      extend)
+        hyprctl eval "hl.monitor( { output = \"$INT\", mode = \"preferred\", position = \"0x0\", scale = 1, mirror = \"\", disabled = false } )" >/dev/null 2>&1 || true
+        hyprctl eval "hl.monitor( { output = \"$EXT\", mode = \"preferred\", position = \"auto-right\", scale = 1, mirror = \"\", disabled = false } )" >/dev/null 2>&1 || true
+        inhibit_stop
+        ;;
+    esac
+    dpms_on
+    log "aplicado layout=$1 (lid=$2 ext=$3 int_activa=$4)"
+  }
+
+  trap 'inhibit_stop; rm -f "$PID_FILE"; exit 0' TERM INT HUP EXIT
+  echo $$ >"$PID_FILE"
+  log "watchdog iniciado (INT=$INT EXT=$EXT poll=${POLL}s dryrun=$DRY)"
+
+  [ -e "$LID/state" ] || log "aviso: $LID/state no existe; se asume 'open'"
+  [ "$(command -v jq)" ] || log "aviso: jq no está instalado"
+
+  prev_lid=""
+  last=""
+  while :; do
+    lid="$(lid_state)"
+    ext_p="$(mon_present "$EXT")"
+    int_a="$(int_active)"
+    [ -z "$prev_lid" ] && prev_lid="$lid"
+
+    next=""
+    if [ "$ext_p" = false ]; then
+      next=laptop                                                    # HDMI caído -> interna
+    elif [ "$lid" = closed ]; then
+      next=external                                                  # tapa cerrada -> solo externo
+    elif [ "$int_a" = false ] && [ "$prev_lid" = closed ] && [ "$lid" = open ]; then
+      next=extend                                                    # acaban de abrir -> recuperar interna
+    fi
+
+    if [ -n "$next" ] && [ "$next" != "$last" ]; then
+      if [ "$DRY" = 1 ]; then
+        log "DRYRUN next=$next (lid=$lid ext=$ext_p int_activa=$int_a)"
+      else
+        apply_layout "$next" "$lid" "$ext_p" "$int_a"
+      fi
+      last="$next"
+    fi
+
+    prev_lid="$lid"
+    sleep "$POLL"
+  done
+
+  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  Explicación de la "máquina de estados" del watchdog (un solo `next` por
+  iteración, prioridad de arriba a abajo):
+
+    1. Si el HDMI ya no aparece en `monitors all`  -> laptop  (recuperación
+       inmediata de la pantalla interna).
+    2. Si la tapa está cerrada y hay HDMI           -> external (la TV sigue
+       mostrando; se mantiene el inhibidor).
+    3. Si la tapa se acaba de abrir (prev=closed) y la interna está apagada
+       -> extend (vuelve la imagen de la laptop; el HDMI sigue también).
+    4. Cualquier otro caso                          -> no tocar nada (respeta
+       el "solo externo" elegido a mano con la tapa abierta).
+
+  El inhibidor de suspensión lo activa/desactiva el propio watchdog según el
+  layout resultante, así ambos procesos (display.sh y watchdog) siempre
+  concuerdan porque usan el MISMO archivo de PID.
+
+-------------------------------------------------------------------------
+CAPA 4 (atajo de emergencia)  --  ~/.config/hypr/hyprland.lua
+-------------------------------------------------------------------------
+  hl.bind("SUPER + ALT + R", hl.dsp.exec_cmd(displayMenu .. " recover"))
+
+  `recover` detiene watchdog + inhibidor, re-enciende la pantalla interna,
+  deja el HDMI a la derecha (si sigue conectado) y fuerza `dpms on`.
+  Es el "botón de pánico" ante cualquier pantalla negra.
+
+
+----------------------------------------------------------------------------
+CAPA 5 (NUEVA, COMPROBADA) -- Inhibidor de IDLE del compositor
+----------------------------------------------------------------------------
+PROBLEMA REAL QUE QUEDABA SIN RESOLVER:
+  Las capas 1-3 garantizaban que cerrar la tapa NO suspendiera. Pero en el
+  modo "solo externo" la TV seguía apagándose/poniéndose negra, la sesión se
+  bloqueaba y, al cabo de ~30 min, el equipo se suspendía igualmente.
+
+CAUSA RAÍZ (identificada por lectura de la configuración de ambxst):
+  ambxst (el shell que dibuja la barra "sidebar superior") NO depende de
+  logind: tiene sus propios listeners de idle en
+
+      ~/.config/ambxst/config/system.json  ("idle".listeners)
+
+      timeout 150  ->  ambxst brightness 10 -s        (atenúa la pantalla)
+      timeout 300  ->  loginctl lock-session          (bloquea la sesión)
+      timeout 330  ->  ambxst screen off              (APAGA la TV via axctl)
+      timeout 1800 ->  ambxst suspend                 (systemctl suspend)
+
+  Esos listeners siguen a un IdleMonitor que, por defecto, tiene
+  `respectInhibitors: true`. Por tanto, SI el sistema nunca se marca como
+  "idle", NINGUNO de esos disparos ocurre. Lo que faltaba era un inhibidor de
+  idle GLOBAL (a nivel del compositor), no solo el inhibidor de logind.
+
+QUÉ SE HIZO (comprobado en vivo el 2026-09-12):
+  display-menu ahora registra un IdleInhibitor de Quickshell con la ventana
+  del menú (siempre visible 1x1), y lo enciende SOLO mientras el modo real es
+  "solo externo" (lo gestionan display.sh y el watchdog vía IPC). Un
+  IdleInhibitor con ventana provoca que Hyprland deje de reportar "idle" a
+  TODOS los clientes (incluido el IdleMonitor de ambxst).
+
+  Evidencia (prueba cross-instance, misma sesión):
+    - Instancia de prueba con IdleMonitor{timeout:2, respectInhibitors:true}.
+    - Sin inhibidor:  isIdle -> true  a los ~2 s.
+    - `qs -c display-menu ipc call display setExternalInhibit on`:
+      isIdle -> false  y se mantuvo false durante 12 s+ (nunca re-enidió
+      con el inhibidor activo).
+    - `... setExternalInhibit off`: isIdle -> true de nuevo.
+  El IdleMonitor de ambxst se comporta igual -> con el inhibidor ON no puede
+  disparar ni atenuar, ni bloquear, ni apagar el TV, ni suspender.
+
+  CÓDIGO DE LA CAPA 5 (ya aplicado en el proyecto):
+
+  En ~/.config/quickshell/display-menu/shell.qml:
+    import Quickshell.Wayland          # (nuevo import)
+
+    # dentro del PanelWindow raíz (id: root):
+    IdleInhibitor {
+      id: idleGuard
+      window: root
+      enabled: false                   # lo activa display.sh/watchdog vía IPC
+    }
+
+    # dentro del IpcHandler existente (target: "display"):
+    function setExternalInhibit(on: string): void { root.setIdleGuard(on) }
+    function externalinhibit(): string { return idleGuard.enabled ? "on" : "off" }
+
+  En display.sh:
+    idle_set() {
+      local idl="${1:-off}"
+      qs -c "$CONFIG" ipc call display setExternalInhibit "$idl" >/dev/null 2>&1 || true
+    }
+    # apply:   external -> idle_set on    · resto de modos -> idle_set off
+    # recover: idle_set off
+
+  En display-lid-watchdog.sh:
+    # misma función idle_set (qs -c display-menu ...) y llamadas idénticas
+    # dentro de apply_layout: laptop/extend -> off · external -> on
+
+CÓMO SABER EL ESTADO ACTUAL:
+    qs -c display-menu ipc call display externalinhibit   # imprime on/off
+
+
+----------------------------------------------------------------------------
+CAPA 6 (NUEVA, COMPROBADA) -- Reinicio de display-menu al cambiar de layout
+----------------------------------------------------------------------------
+FALLO QUE SOLUCIONA:
+  El atajo F8 no mostraba el menú ("no funciona F8") SOLO en el modo "solo
+  externo" y también tras volver a "normal" desde él. El menú SÍ se abría a
+  nivel de estado (IPC) pero era invisible.
+
+CAUSA RAÍZ (confirmada en esta sesión):
+  El menú es un PopupWindow (xdg-popup en Wayland); su superficie se ancla a
+  la del PanelWindow raíz (1x1) de display-menu. Cuando la topología de
+  monitores cambia (eDP deshabilitado/habilitado), la instancia de
+  display-menu (un proceso desde el inicio de sesión) conserva pantallas
+  obsoletas y el popup deja de colocarse/mapear en un monitor activo.
+  Evidencia:
+    - Instancia recién lanzada (sin eDP o sin HDMI): el menú SÍ es visible.
+    - Tras un cambio de layout en esa instancia longeva: vuelve a romperse.
+    - Análisis de píxeles con grim sobre eDP-1 con la instancia fresca y el
+      menú abierto: los bloques del menú (botones 134x60, bordes x[800..1108],
+      y[446..732]) se dibujan en la pantalla.
+
+QUÉ SE HIZO:
+  Cada cambio de layout (menú, watchdog o recover) reinicia la instancia de
+  display-menu: `qs_refresh`. Es un proceso desacoplado con retardo (~1.2 s)
+  porque `display.sh apply` corre como hijo de la propia instancia de
+  quickshell y no se puede auto-matar en mitad del apply. Tras relanzarla se
+  re-aplica el estado del IdleInhibitor (on/off) vía IPC.
+
+  Código (display.sh y display-lid-watchdog.sh):
+    qs_refresh() {
+      local idl="${1:-off}"
+      setsid nohup bash -c "
+        sleep 1.2
+        pkill -f '^qs -d -c display-menu' 2>/dev/null || true
+        sleep 0.3
+        qs -n -d -c display-menu >/dev/null 2>&1 &
+        sleep 1.2
+        qs -c display-menu ipc call display setExternalInhibit '$idl' >/dev/null 2>&1 || true
+      " >/dev/null 2>&1 &
+      disown 2>/dev/null || true
+    }
+    # Se llama al final de apply() (con on/off según el layout), en recover()
+    # y en apply_layout() del watchdog.
+
+  COSTO: la instancia es una ventana invisible de 1x1 que solo se dibuja al
+  abrir el menú; el reinicio es imperceptible y el IPC vuelve en ~1 s.
+
+
+----------------------------------------------------------------------------
+CAPA 7 (REESCRITA en v6, COMPROBADA) -- Fondo negro en "solo externo"
+------------------------------------------------------------------------------
+CAUSA RAÍZ REAL (encontrada 2026-09-12 con la TV delante):
+  Al quedar un solo monitor activo, Quickshell entrega a las instancias
+  per-screen de ambxst UNA pantalla transitoria con `name:null` mientras la
+  topología cambia. Si el shell de ambxst se INSTANCIA (o se conserva)
+  durante esa transición, barra, marco, dock y fondo se rompen:
+      bar/BarContent.qml[71/92/363], frame/ScreenFrameContent.qml[24],
+      shell.qml[139], Wallpaper.qml[54/61/68/75]:
+          TypeError: Cannot read property 'name' / '...' of null
+  -> ni wallpaper ni barra terminan bien sobre la TV -> lo que el usuario
+  llamaba "Hyprland empty" (pantalla vacía/negra).
+  Se DESCARTÓ la hipótesis de v5 (solo el "manager de wallpapers" moría):
+  con un microprograma se comprobó que `Quickshell.screens` queda correcto
+  ["HDMI-A-1"] tras el cambio; el problema es arrancar/conservar ambxst
+  DURANTE "el cambio".
+
+SOLUCIÓN IMPLEMENTADA (comprobada en vivo el 2026-09-12):
+  `ambxst reload` SOLO cuando la topología está estable:
+    - display.sh: wait_monitors_stable() espera >=3 lecturas idénticas de
+      `hyprctl monitors` (máx ~24 s); al estabilizarse, reposa 1 s y lanza
+      `ambxst reload`. Subcomando: `display.sh ambxst-settle <int> <ext>`,
+      desacoplado (setsid nohup) porque apply() corre dentro del propio
+      quickshell.
+    - Se invoca al entrar en "solo externo" (apply external) y en recover().
+    - El watchdog la usa igualmente en su transición a external.
+  Con la lista de pantallas estable, la instancia nueva de ambxst arranca con
+  0 TypeErrors, carga el wallpaper y monta wallpaper+barra en la TV
+  (verificado: by-id con 0 errores, 'Loaded saved wallpaper', mpv socket
+  HDMI-A-1, layers wall=1/bar2=5/top=2 en HDMI).
+
+  PARCHE DE DEFENSA (Wallpaper.qml de ambxst):
+  Aunque la CAPA 7 cubre el flujo del menú, se añadió a
+  ~/.local/src/ambxst/modules/widgets/dashboard/wallpapers/Wallpaper.qml un
+  mecanismo de "promoción": si el manager pierde su pantalla (o queda nulo),
+  la instancia superviviente con pantalla válida se promueve a manager y
+  re-ejecuta el init (sondeo ~1 s + handler de cambio). Esto cubre hot-plug
+  físico sin pasar por display-menu. Es un cambio local: si actualizas ambxst,
+  hay que re-aplicarlo (ver sección 13).
+
+  NOTA importante (v6): el `ambxst reload` a plazo fijo (1.8 s) que intentó
+  v5 NO vale: recargar durante la transición reproduce exactamente el bug.
+  El reload SOLO es seguro tras estabilizar los monitores.
+
+
+===============================================================================
+9. INSTALACIÓN PASO A PASO
+================================================================================
+1) (Ya hecho en esta sesión) Actualizar los scripts del proyecto:
+     display.sh  y  display-lid-watchdog.sh
+   Verificar sintaxis:
+     bash -n ~/.config/quickshell/display-menu/display.sh
+     bash -n ~/.config/quickshell/display-menu/display-lid-watchdog.sh
+   Permisos de ejecución:
+     chmod +x ~/.config/quickshell/display-menu/display-lid-watchdog.sh
+
+2) Instalar el drop-in de logind (pide contraseña de root):
+     sudo install -m 0644 -o root -g root \
+       /etc/systemd/logind.conf.d/85-display-menu-lid.conf
+
+   O créalo a mano:
+     sudo nano /etc/systemd/logind.conf.d/85-display-menu-lid.conf
+   y pega el contenido de la Capa 1.
+
+3) Aplicar la configuración de logind. Al reiniciar systemd-logind se cierran
+   las sesiones, así que lo más cómodo es REINICIAR el equipo:
+     reboot
+   (Alternativa sin reiniciar: `sudo systemctl restart systemd-logind` y volver
+   a entrar a Hyprland.)
+
+4) (Ya hecho) Atajo de emergencia en ~/.config/hypr/hyprland.lua:
+     SUPER + ALT + R  ->  display.sh recover
+
+5) Recargar la config de Hyprland o reiniciar la sesión para tomar el atajo.
+
+
+================================================================================
+10. CÓMO VERIFICAR QUE FUNCIONA
+================================================================================
+- El menú se abre/cierra con F8 (o XF86Display).
+
+- El menú sigue abriendo tras cambiar de layout (CAPA 6):
+    Entra a "solo externo" y vuelve; F8 debe abrir el menú en ambos estados.
+    Tras cada cambio de layout la instancia de display-menu se reinicia
+    solo (~1 s, invisible). Verificar el PID cambia:
+      pgrep -f "qs -d -c display-menu"
+
+- Inhibidor activo solo en "solo externo":
+    systemd-inhibit --list
+  Debe aparecer una fila con WHO="display-menu", WHAT="sleep:handle-lid-switch"
+  y MODE="block" SOLO mientras el modo activo es "solo externo".
+
+- Inhibidor de IDLE activo solo en "solo externo" (CAPA 5):
+    qs -c display-menu ipc call display externalinhibit
+  Debe imprimir "on" con el modo "solo externo" y "off" en el resto.
+
+Archivo de prueba para confirmar el bloqueo global de idle:
+    qs -p /tmp/opencode/qs-idle/idlemon
+  y ver su log: con el inhibidor activo el monitor NUNCA debe reportar idle.
+
+- El watchdog corre y registra sus decisiones:
+    cat /run/user/1000/display-menu-watchdog.log
+
+- La tapa es respetada (logind.conf(5)):
+    systemd-analyze cat-config systemd/logind.conf | grep -E "LidSwitchIgnoreInhibited|HandleLidSwitch"
+  Debe verse LidSwitchIgnoreInhibited=no y HandleLidSwitchExternalPower=ignore.
+
+- Prueba real recomendada (con el modo "solo externo"):
+    1. Conecta el HDMI a la TV y elige "Solo externo" en el menú.
+    2. Confirma `systemd-inhibit --list` -> aparece display-menu.
+    3. Cierra la tapa. La TV DEBE seguir mostrando el escritorio.
+    4. `journalctl -b | grep -i lid` -> debe verse "Lid closed." y "Lid opened."
+       pero NUNCA "PM: suspend entry".
+    5. Abre la tapa. La pantalla de la laptop DEBE volver sola (modo extend).
+    6. Con la tapa cerrada, desenchufa el HDMI. Abre. La laptop DEBE mostrar
+       el escritorio (el watchdog cayó a modo laptop).
+
+
+================================================================================
+11. SOLUCIÓN DE PROBLEMAS
+================================================================================
+- El menú no aparece al pulsar F8:
+    ./display.sh toggle   (por terminal para ver errores)
+    Revisar que quickshell esté instalado y que hyprland esté activo.
+
+- "No hay pantalla externa": el menú solo muestra Duplicar/Extender/Solo
+  externo si `hyprctl monitors` reporta una salida que no sea eDP/panel.
+
+- Se cerró la tapa y de todas formas se suspendió:
+    a) Confirmar la Capa 1 instalada (ver sección 9 paso 2-3) y reiniciada.
+    b) `systemd-analyze cat-config systemd/logind.conf` debe mostrar
+       LidSwitchIgnoreInhibited=no.
+    c) `systemd-inhibit --list` debe mostrar display-menu en modo "solo externo".
+
+- La TV se apaga / la sesión se bloquea / el equipo se suspende DE TODOS
+  MODOS en el modo "solo externo" (causa ambxst, no logind):
+    Es el fallo de los listeners de idle de ambxst (150s/300s/330s/1800s,
+    ver CAPA 5). Confirmar que el inhibidor de idle está activo:
+      qs -c display-menu ipc call display externalinhibit   # debe dar "on"
+    Si da "off" estando en "solo externo", el menú podría necesitar un
+    reinicio: pkill del proceso `qs -d -c display-menu` y relanzarlo.
+
+- Todo quedó en negro (pánico):
+    Pulsa SUPER + ALT + R  ->  reacciona todas las pantallas (recover).
+
+- Solo el área de ventanas/escritorio quedó negro (la barra "sidebar
+  superior" SÍ se ve, pero el fondo y el escritorio no):
+    Ver sección 13. Workaround inmediato probado por análisis de código:
+    `ambxst reload` (recrea los fondos con el conjunto de monitores
+    actual). Está pendiente de confirmación en el equipo real.
+
+- El watchdog no responde / archivos de PID huérfanos:
+    ./display.sh watchdog stop
+    ./display.sh watchdog start
+    cat /run/user/1000/display-menu-watchdog.log   # ver qué decidió
+
+- ¿No quieres que la tapa ignore siempre al estar enchufado?
+    Cambiar en /etc/systemd/logind.conf.d/85-display-menu-lid.conf:
+      HandleLidSwitchExternalPower=ignore  ->  suspend
+    y reiniciar. La protección del inhibidor seguirá funcionando solo cuando
+    el menú esté en "solo externo".
+
+
+================================================================================
+12. NOTAS Y LIMITACIONES
+================================================================================
+- El watchdog y el inhibidor SOLO son activos mientras el modo es "solo
+  externo". En laptop/duplicar/extender no corren (cerrar la tapa en esos
+  modos mantiene el comportamiento definido por logind).
+- `LidSwitchIgnoreInhibited=no` es el cambio clave a nivel de sistema: sin él,
+  logind IGNORA el systemd-inhibit al decidir sobre la tapa (viene así por
+  defecto desde systemd v190).
+- Con `HandleLidSwitchExternalPower=ignore`, mientras la laptop esté enchufada
+  la tapa nunca suspende, aunque no estés en "solo externo". Es intencional:
+  se comporta como una PC de escritorio; para volver al comportamiento normal
+  en cargador, reemplazar ese valor por `suspend` (ver sección 11).
+- Los PIDs inhibidor/watchdog viven en $XDG_RUNTIME_DIR. Si tuvieras
+  XDG_RUNTIME_DIR no estándar, los archivos cambian de lugar, pero
+  funcionalmente es transparente.
+- El watchdog usa `hyprctl` cada 1.5 s para sondear monitores; el costo es
+  despreciable (IPC local). El intervalo se puede ajustar con
+  DISPLAY_MENU_WATCH_POLL (útil para pruebas).
+- El IdleInhibitor de la CAPA 5 es GLOBAL: mientras "solo externo" esté
+  activo, Hyprland no reporta idle a NINGÚN cliente (también a hypridle,
+  si algún día se instalara). Es intencional: en modo escritorio con la tapa
+  cerrada el sistema debe comportarse como una PC de sobremesa.
+- El flujo "cerrar la tapa" (watchdog + tapa) dejó de ser el objetivo
+  principal (decisión del usuario en v5). Se mantiene instalado y funcional
+  porque es inofensivo, pero no se le dará más protagonismo.
+- `ambxst reload` (CAPA 7 v6) solo se lanza tras estabilizar la topología
+  (~1-3 s tras el cambio). El parpadeo de la barra (~1 s) es el coste de
+  reconstruir los fondos con el monitor correcto. El daemon axctl lo relanza
+  el propio shell de ambxst.
+- Los listeners de idle de ambxst no se desactivaron (no hace falta tocarlos):
+  ahora simplemente no pueden disparar porque el compositor no reporta idle
+  mientras está activo el modo "solo externo".
+
+
+===============================================================================
+13. FALLO CONOCIDO: ÁREA DE VENTANAS EN NEGRO (CAUSA RAÍZ CONFIRMADA, FIX COMPROBADO)
+===============================================================================
+SÍNTOMA (reportado por el usuario el 2026-09-12, descrito como "Hyprland empty"):
+  Al entrar en "solo externo" (HDMI hacia la TV), la pantalla se ve vacía o
+  negra: a veces solo la barra, a veces nada. Intermitente: "externo sale
+  bien y al segundo sale hyprland empty".
+
+CAUSA RAÍZ REAL (v6, confirmada con el TV y un microprograma de debug):
+  Es un problema de AMBXST + QUICKSHELL al cambiar la topología, no del
+  wallpaper como tal: si el shell de ambxst se instancia (o se conserva)
+  mientras Hyprland deshabilita eDP y habilita HDMI, las instancias
+  per-screen reciben en ese instante una pantalla con `name:null` y TODO
+  explota con 'Cannot read property ... of null' (BarContent, Frame, Dock,
+  shell.qml y los Binding de Wallpaper.qml). El microprograma de prueba
+  demostró que `Quickshell.screens` termina bien ["HDMI-A-1"]; el problema
+  es el arranque DURANTE la transición. El reload a plazo fijo (v5) NO sirve:
+  recarga también durante la transición y reproduce el bug.
+
+SOLUCIÓN (CAPA 7 v6, comprobada en vivo):
+  - `ambxst reload` SOLO tras estabilizar la topología (display.sh:
+    wait_monitors_stable, >=3 lecturas idénticas de hyprctl monitors).
+    Aplicado en `apply external` y en `recover`, y en el watchdog.
+  - Verified 2026-09-12: instancia recargada tras estabilizar queda con 0
+    TypeErrors, carga 'Loaded saved wallpaper' y monta wallpaper+barra en la
+    TV (layers wall=1/bar2=5/top=2 en HDMI-A-1).
+  - Parche de defensa en Wallpaper.qml (promoción del manager superviviente)
+    por si cambias monitores por hot-plug sin pasar por el menú.
+
+ESTADO: CERRADO en lo estructural. Prueba visual final con el usuario:
+  entrar a "solo externo" y ver el fondo + la barra en la TV, y que al
+  segundo intento sigue bien (ya no intermitente).
+
+NOTA de mantenimiento: el parche vive en ~/.local/src/ambxst (git). Si
+  actualizas ambxst, re-aplica los cambios de Wallpaper.qml (sección CAPA 7).
+================================================================================
+   ACTUALIZACIÓN v8 (2026-11-25): TAPA, IDLE Y ESCALA POR MONITOR
+================================================================================
+- Reset de layout/escala: ~/.config/hypr/hyprland.lua tenía reglas fijas
+  hl.monitor para eDP y HDMI. Al recargar reaplicaban Extender, reactivaban
+  la eDP y forzaban HDMI scale=1 (interfaz enorme). Se eliminaron; el layout
+  lo controla display.sh/watchdog.
+- Escala automática: se calcula comparando el tamaño físico real:
+      scale_ext = scale_internal * ppi_external / ppi_internal
+  y se redondea a 0.05, con mínimo 0.75. Para el Xiaomi 34" 1920x1080 con
+  eDP a scale=1.5 se usa 0.75 (antes 0.6667 se veía pequeño; Hyprland
+  cuantiza 0.65/0.70 a 0.6667). En 3440x1440 nativo saldría ~1.1. display.sh
+  recibe esa escala y el watchdog la mantiene; tolerancia 0.04 para no entrar
+  en bucle por el redondeo de Hyprland.
+- Tapa: los binds de axctl ya no llaman directo a loginctl/axctl. Ahora:
+      switch:on:Lid Switch  -> lid-policy.sh close
+      switch:off:Lid Switch -> lid-policy.sh open
+  lid-policy.sh lee display-desired-layout:
+    * external: no bloquea, no apaga, no suspende. No hay lockscreen que
+      desbloquear con la tapa cerrada (era el camino del crash).
+    * otros modos: lock-session + DPMS (logind mantiene su política).
+  El bind genérico switch:Lid Switch quedó desactivado para no duplicar.
+- ambxst IdleService: FileView de display-desired-layout; en external no
+  ejecuta listeners de idle (150s/300s/330s/1800s). Además el IdleInhibitor
+  de la barra y el de display-menu siguen activos; doble protección.
+- qs-refresh.sh: si Hyprland ya terminó (sin WAYLAND_DISPLAY /
+  HYPRLAND_INSTANCE_SIGNATURE) no relanza Quickshell; antes abortaba
+  QGuiApplication y dejaba core dump.
+- Evidencia del crash 2026-11-25 20:07: Hyprland SIGSEGV en
+  Aquamarine::CDRMBackend::flushAsyncCommitEvents durante el exit de sesión;
+  kitty SIGABRT en glfwDestroyWindow; Quickshell SIGABRT en QGuiApplication
+  sin Wayland. El crash de Hyprland es de Aquamarine al terminar la sesión;
+  se evita el camino tapa->lock que llevaba al logout/desbloqueo.
+- Estado actual: external con eDP off, HDMI 1920x1080@60 scale=0.75,
+  watchdog e inhibidor activos, sin lock al cerrar tapa (probado con
+  lid-policy.sh y LockedHint=no).
+- Si aun así suspendiera estando a batería (en AC logind ya ignora la tapa),
+  comprobar `systemd-inhibit --list`; el inhibidor debe incluir
+  sleep:handle-lid-switch. Como último recurso, con root:
+    HandleLidSwitch=ignore en /etc/systemd/logind.conf.d/85-display-menu-lid.conf
+    systemctl reload systemd-logind
+================================================================================================================================================================
+   SEGURIDAD v9 (2026-11-26): NUNCA DEJAR LAS DOS PANTALLAS NEGRAS
+================================================================================
+- `display.sh apply external` cambió el orden: ya NO apaga la eDP primero.
+  1. Enciende y verifica el HDMI a la derecha con la eDP todavía visible.
+  2. Mueve el HDMI a 0x0 y vuelve a verificar.
+  3. Solo entonces apaga la eDP en 3840x0.
+  Si falla cualquiera de las dos verificaciones, enciende/deja la eDP a 0x0.
+- `display-guard.sh` (autostart con Hyprland y también lanzado por cada
+  apply): cada 2s comprueba monitores. Si no queda ninguno activo, o si en
+  external el HDMI desaparece/está desactivado y la eDP está apagada, vuelve
+  a encender la eDP y escribe desired=laptop. Esto recupera incluso si el
+  watchdog ya no está.
+- La escala interna se guarda en /run/user/1000/display-menu-int-scale para
+  que guard/watchdog no la pierdan al deshabilitar la eDP. Antes el guard
+  podía recuperar la eDP en scale=1 (interfaz de laptop más pequeña).
+- Atajo de emergencia: SUPER+ALT+F10 ejecuta display.sh recover y vuelve a
+  encender la pantalla interna.
+- Probado: apagar ambos monitores -> el guard enciende eDP en scale=1.5;
+  fallo de HDMI en external -> vuelve la laptop; volver a external -> eDP off
+  + HDMI 0x0 scale 0.75.
+================================================================================

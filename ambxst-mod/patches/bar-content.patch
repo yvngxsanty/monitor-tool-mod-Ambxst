@@ -1,0 +1,36 @@
+diff --git a/modules/bar/BarContent.qml b/modules/bar/BarContent.qml
+index b9e57ca7..dfe9c084 100644
+--- a/modules/bar/BarContent.qml
++++ b/modules/bar/BarContent.qml
+@@ -386,6 +386,14 @@ Item {
+                             endRadius: (root.pinButtonVisible) ? root.innerRadius : (root.dockAtStart ? root.innerRadius : root.outerRadius)
+                         }
+ 
++                        DisplaySelectorButton {
++                            id: displaySelectorButton
++                            bar: root
++                            layerEnabled: root.shadowsEnabled
++                            startRadius: root.innerRadius
++                            endRadius: root.innerRadius
++                        }
++
+                         // Pin button (horizontal)
+                         Loader {
+                             active: (Config.bar && Config.bar.showPinButton !== undefined ? Config.bar.showPinButton : true)
+@@ -629,6 +637,16 @@ Item {
+                                     vertical: true
+                                 }
+ 
++                                DisplaySelectorButton {
++                                    id: displaySelectorButtonVert
++                                    bar: root
++                                    layerEnabled: root.shadowsEnabled
++                                    Layout.alignment: Qt.AlignHCenter
++                                    startRadius: root.outerRadius
++                                    endRadius: root.innerRadius
++                                    vertical: true
++                                }
++
+                                 Workspaces {
+                                     id: workspacesVert
+                                     orientation: root.orientation

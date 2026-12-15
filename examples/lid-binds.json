@@ -1,0 +1,59 @@
+{
+  "custom": [
+    {
+      "name": "Lock Session on Lid Switch",
+      "enabled": false,
+      "keys": [
+        {
+          "key": "switch:Lid Switch",
+          "modifiers": []
+        }
+      ],
+      "actions": [
+        {
+          "id": "system.lock-locked",
+          "args": {},
+          "layouts": []
+        }
+      ]
+    },
+    {
+      "name": "Display Off on Lid Close",
+      "enabled": true,
+      "keys": [
+        {
+          "key": "switch:on:Lid Switch",
+          "modifiers": []
+        }
+      ],
+      "actions": [
+        {
+          "id": "command.run",
+          "args": {
+            "command": "/home/USER/.config/quickshell/display-menu/lid-policy.sh close"
+          },
+          "layouts": []
+        }
+      ]
+    },
+    {
+      "name": "Display On on Lid Open",
+      "enabled": true,
+      "keys": [
+        {
+          "key": "switch:off:Lid Switch",
+          "modifiers": []
+        }
+      ],
+      "actions": [
+        {
+          "id": "command.run",
+          "args": {
+            "command": "/home/USER/.config/quickshell/display-menu/lid-policy.sh open"
+          },
+          "layouts": []
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Axenide/Ambxst/dev/docs/mods/settings.schema.json",
+  "version": 1,
+  "fields": [
+    {
+      "key": "idleInhibitExternal",
+      "label": "No suspender en modo solo externo",
+      "description": "Mantiene un systemd-inhibit (sleep + handle-lid-switch) activo mientras 'Solo externo' está activo, para que cerrar la tapa no suspenda el equipo.",
+      "type": "boolean",
+      "default": true,
+      "restartRequired": false
+    }
+  ]
+}

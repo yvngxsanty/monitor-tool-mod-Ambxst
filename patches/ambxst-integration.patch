@@ -1,0 +1,260 @@
+diff --git a/config/Config.qml b/config/Config.qml
+index d9125341..8c1f62d0 100644
+--- a/config/Config.qml
++++ b/config/Config.qml
+@@ -2675,7 +2675,7 @@ Singleton {
+                             "layouts": []
+                         }
+                     ],
+-                    "enabled": true
++                    "enabled": false
+                 },
+                 {
+                     "name": "Display Off on Lid Close",
+@@ -2693,7 +2693,7 @@ Singleton {
+                             "layouts": []
+                         }
+                     ],
+-                    "enabled": true
++                    "enabled": false
+                 },
+                 {
+                     "name": "Display On on Lid Open",
+@@ -2711,7 +2711,7 @@ Singleton {
+                             "layouts": []
+                         }
+                     ],
+-                    "enabled": true
++                    "enabled": false
+                 },
+                 {
+                     "name": "Focus Up",
+diff --git a/modules/bar/Bar.qml b/modules/bar/Bar.qml
+index 4aa42403..51ddeb53 100644
+--- a/modules/bar/Bar.qml
++++ b/modules/bar/Bar.qml
+@@ -39,6 +39,11 @@ PanelWindow {
+         item: barContent.barHitbox
+     }
+ 
++    IdleInhibitor {
++        window: panel
++        enabled: GlobalStates.externalIdleInhibit
++    }
++
+     Component.onCompleted: {
+         Visibilities.registerBar(screen.name, barContent);
+         Visibilities.registerBarPanel(screen.name, panel);
+diff --git a/modules/bar/BarContent.qml b/modules/bar/BarContent.qml
+index 554a38fc..ee9da434 100644
+--- a/modules/bar/BarContent.qml
++++ b/modules/bar/BarContent.qml
+@@ -77,7 +77,7 @@ Item {
+ 
+     // Check if notch hover is active (for synchronized reveal when bar is at same side)
+     // NOTE: We access Visibilities.notchPanels directly because UnifiedShellPanel registers itself as the panel ref
+-    readonly property var notchPanelRef: Visibilities.notchPanels[screen.name]
++    readonly property var notchPanelRef: screen ? Visibilities.notchPanels[screen.name] : null
+     readonly property string notchPosition: (Config.notchPosition !== undefined ? Config.notchPosition : "top")
+     readonly property bool notchHoverActive: {
+         if (barPosition !== notchPosition)
+@@ -98,7 +98,7 @@ Item {
+     }
+ 
+     // Check if notch is open (dashboard, powermenu, etc.)
+-    readonly property var screenVisibilities: Visibilities.getForScreen(screen.name)
++    readonly property var screenVisibilities: screen ? Visibilities.getForScreen(screen.name) : null
+     readonly property bool notchOpen: screenVisibilities ? (screenVisibilities.launcher || screenVisibilities.dashboard || screenVisibilities.powermenu || screenVisibilities.tools) : false
+ 
+     // Radius logic for "Squished" style
+@@ -369,7 +369,7 @@ Item {
+                         spacing: 4
+ 
+                         // Obtener referencia al notch de esta pantalla
+-                        readonly property var notchContainer: Visibilities.getNotchForScreen(root.screen.name)
++                        readonly property var notchContainer: root.screen ? Visibilities.getNotchForScreen(root.screen.name) : null
+ 
+                         LauncherButton {
+                             id: launcherButton
+diff --git a/modules/dock/DockContent.qml b/modules/dock/DockContent.qml
+index 474b8a69..a109b221 100644
+--- a/modules/dock/DockContent.qml
++++ b/modules/dock/DockContent.qml
+@@ -71,7 +71,7 @@ Item {
+     readonly property int edgeSideMargin: isDefault ? 0 : dockMargin
+ 
+     // Reference to the bar panel on this screen
+-    readonly property var barPanelRef: Visibilities.barPanels[screen.name]
++    readonly property var barPanelRef: screen ? Visibilities.barPanels[screen.name] : null
+     readonly property bool barPinned: {
+         if (barPanelRef && typeof barPanelRef.pinned !== 'undefined') {
+             return barPanelRef.pinned;
+diff --git a/modules/frame/ScreenFrameContent.qml b/modules/frame/ScreenFrameContent.qml
+index a4c725b8..8bec9219 100644
+--- a/modules/frame/ScreenFrameContent.qml
++++ b/modules/frame/ScreenFrameContent.qml
+@@ -21,8 +21,8 @@ Item {
+     readonly property string barPos: Config.bar?.position ?? "top"
+     readonly property string notchPos: Config.notchPosition ?? "top"
+     
+-    readonly property var barPanel: Visibilities.barPanels[targetScreen.name]
+-    readonly property var dockPanel: Visibilities.dockPanels[targetScreen.name]
++    readonly property var barPanel: targetScreen ? Visibilities.barPanels[targetScreen.name] : null
++    readonly property var dockPanel: targetScreen ? Visibilities.dockPanels[targetScreen.name] : null
+     
+     // Effective Reveal States
+     readonly property bool barReveal: barPanel ? barPanel.reveal : true
+diff --git a/modules/globals/GlobalStates.qml b/modules/globals/GlobalStates.qml
+index eb6e9ccd..d9195031 100644
+--- a/modules/globals/GlobalStates.qml
++++ b/modules/globals/GlobalStates.qml
+@@ -11,6 +11,7 @@ Singleton {
+ 
+     property var wallpaperManager: null
+     property string avatarCacheBuster: ""
++    property bool externalIdleInhibit: false
+ 
+     // Broadcast to every BarContent instance: flip the pinned state.
+     signal barPinToggled()
+diff --git a/modules/notch/NotchContent.qml b/modules/notch/NotchContent.qml
+index 9c8caaad..d2c13ed9 100644
+--- a/modules/notch/NotchContent.qml
++++ b/modules/notch/NotchContent.qml
+@@ -22,8 +22,8 @@ Item {
+     property bool unifiedEffectActive: false
+ 
+     // Get this screen's visibility state
+-    readonly property var screenVisibilities: Visibilities.getForScreen(screen.name)
+-    readonly property bool isScreenFocused: AxctlService.focusedMonitor && AxctlService.focusedMonitor.name === screen.name
++    readonly property var screenVisibilities: screen ? Visibilities.getForScreen(screen.name) : null
++    readonly property bool isScreenFocused: screen && AxctlService.focusedMonitor && AxctlService.focusedMonitor.name === screen.name
+ 
+     // Monitor reference and refrence to toplevels on monitor
+     readonly property var compositorMonitor: AxctlService.monitorFor(screen)
+@@ -37,7 +37,7 @@ Item {
+     readonly property string notchPosition: Config.notchPosition !== undefined ? Config.notchPosition : "top"
+ 
+     // Get the bar panel for this screen to check its state
+-    readonly property var barPanelRef: Visibilities.barPanels[screen.name]
++    readonly property var barPanelRef: screen ? Visibilities.barPanels[screen.name] : null
+ 
+     // Check if bar is pinned (use bar state directly)
+     readonly property bool barPinned: {
+@@ -157,7 +157,7 @@ Item {
+     // after boot so the first real open doesn't stall on QML compilation.
+     Timer {
+         interval: 5000
+-        running: !screenVisibilities.launcher
++        running: !(screenVisibilities && screenVisibilities.launcher)
+         repeat: false
+         onTriggered: {
+             persistentLauncherViewLoader.active = true;
+diff --git a/modules/services/IdleService.qml b/modules/services/IdleService.qml
+index 14402e87..728e87d5 100644
+--- a/modules/services/IdleService.qml
++++ b/modules/services/IdleService.qml
+@@ -3,6 +3,7 @@ pragma Singleton
+ import QtQuick
+ import QtQml
+ import Quickshell
++import Quickshell.Io
+ import qs.config
+ 
+ Singleton {
+@@ -17,6 +18,15 @@ Singleton {
+     // The daemon executes the configured commands itself and emits
+     // SUSPEND/WAKE/LOCK events that drive the QML state below.
+     property int sleepSubscription: -1
++    property bool externalMode: false
++
++    // Layout actual: en "solo externo" no se bloquea/apaga/suspende por idle.
++    FileView {
++        id: desiredLayoutFile
++        path: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/display-desired-layout"
++        watchChanges: true
++        onLoaded: root.externalMode = (text() || "").trim() === "external"
++    }
+ 
+     // Keep the daemon command config in sync.
+     function syncSleepCommands() {
+@@ -56,11 +66,11 @@ Singleton {
+         respectInhibitors: true
+ 
+         onIsIdleChanged: {
+-            if (isIdle) {
++            if (isIdle && !root.externalMode) {
+                 idleTimer.start();
+             } else {
+                 idleTimer.stop();
+-                root.resetIdleState();
++                if (!root.externalMode) root.resetIdleState();
+             }
+         }
+     }
+@@ -103,12 +113,14 @@ Singleton {
+     }
+ 
+     function lockBeforeSleep() {
++        if (root.externalMode) return;
+         if (root.shouldUseInternalSleepLock()) {
+             LockscreenService.lock();
+         }
+     }
+ 
+     function checkListeners() {
++        if (root.externalMode) return;
+         let listeners = Config.system.idle.listeners;
+         for (let i = 0; i < listeners.length; i++) {
+             let listener = listeners[i];
+diff --git a/modules/widgets/defaultview/CompactPlayer.qml b/modules/widgets/defaultview/CompactPlayer.qml
+index f4255e66..08e3f91f 100644
+--- a/modules/widgets/defaultview/CompactPlayer.qml
++++ b/modules/widgets/defaultview/CompactPlayer.qml
+@@ -9,6 +9,7 @@ import Quickshell.Services.Mpris
+ import qs.modules.theme
+ import qs.modules.bar.workspaces
+ import qs.modules.services
++import qs.modules.globals
+ import qs.modules.components
+ import qs.config
+ 
+diff --git a/shell.qml b/shell.qml
+index 888996d3..e3431e56 100644
+--- a/shell.qml
++++ b/shell.qml
+@@ -127,7 +127,7 @@ ShellRoot {
+     // Overview popup
+     Variants {
+         model: {
+-            const screens = Quickshell.screens;
++            const screens = Quickshell.screens.filter(s => s && s.name);
+             const list = (Config.bar && Config.bar.screenList !== undefined ? Config.bar.screenList : []);
+             if (!list || list.length === 0)
+                 return screens;
+@@ -136,7 +136,7 @@ ShellRoot {
+ 
+         Loader {
+             id: overviewLoader
+-            active: ((Config.overview && Config.overview.enabled !== undefined ? Config.overview.enabled : true)) && SuspendManager.wakeReady && (Visibilities.getForScreen(modelData.name) ? Visibilities.getForScreen(modelData.name).overview : false)
++            active: modelData && ((Config.overview && Config.overview.enabled !== undefined ? Config.overview.enabled : true)) && SuspendManager.wakeReady && (Visibilities.getForScreen(modelData.name) ? Visibilities.getForScreen(modelData.name).overview : false)
+             required property ShellScreen modelData
+             sourceComponent: OverviewPopup {
+                 screen: overviewLoader.modelData
+@@ -147,7 +147,7 @@ ShellRoot {
+     // Presets popup
+     Variants {
+         model: {
+-            const screens = Quickshell.screens;
++            const screens = Quickshell.screens.filter(s => s && s.name);
+             const list = (Config.bar && Config.bar.screenList !== undefined ? Config.bar.screenList : []);
+             if (!list || list.length === 0)
+                 return screens;
+@@ -156,7 +156,7 @@ ShellRoot {
+ 
+         Loader {
+             id: presetsLoader
+-            active: SuspendManager.wakeReady && (Visibilities.getForScreen(modelData.name) ? Visibilities.getForScreen(modelData.name).presets : false)
++            active: modelData && SuspendManager.wakeReady && (Visibilities.getForScreen(modelData.name) ? Visibilities.getForScreen(modelData.name).presets : false)
+             required property ShellScreen modelData
+             sourceComponent: PresetsPopup {
+                 screen: presetsLoader.modelData
